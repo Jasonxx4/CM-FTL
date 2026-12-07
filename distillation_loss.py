@@ -1,20 +1,18 @@
 import torch
 import torch.nn.functional as F
-def as_euclidean_embedding(output):
-    return output
 def embedding_distillation_loss(student_output, teacher_output):
-    student = F.normalize(as_euclidean_embedding(student_output), p=2, dim=-1)
-    teacher = F.normalize(as_euclidean_embedding(teacher_output).detach(), p=2, dim=-1)
+    student = F.normalize(student_output, p=2, dim=-1)
+    teacher = F.normalize(teacher_output.detach(), p=2, dim=-1)
     return F.mse_loss(student, teacher)
 def relational_distillation_loss(student_a, student_p, student_n,
                                  teacher_a, teacher_p, teacher_n,
                                  temperature=2.0):
-    s_a = F.normalize(as_euclidean_embedding(student_a), p=2, dim=-1)
-    s_p = F.normalize(as_euclidean_embedding(student_p), p=2, dim=-1)
-    s_n = F.normalize(as_euclidean_embedding(student_n), p=2, dim=-1)
-    t_a = F.normalize(as_euclidean_embedding(teacher_a).detach(), p=2, dim=-1)
-    t_p = F.normalize(as_euclidean_embedding(teacher_p).detach(), p=2, dim=-1)
-    t_n = F.normalize(as_euclidean_embedding(teacher_n).detach(), p=2, dim=-1)
+    s_a = F.normalize(student_a, p=2, dim=-1)
+    s_p = F.normalize(student_p, p=2, dim=-1)
+    s_n = F.normalize(student_n, p=2, dim=-1)
+    t_a = F.normalize(teacher_a.detach(), p=2, dim=-1)
+    t_p = F.normalize(teacher_p.detach(), p=2, dim=-1)
+    t_n = F.normalize(teacher_n.detach(), p=2, dim=-1)
     student_logits = torch.stack([
         F.cosine_similarity(s_a, s_p),
         F.cosine_similarity(s_a, s_n),
@@ -43,15 +41,9 @@ def trajectory_distillation_loss(student_a, student_p, student_n,
     )
     return embedding_loss + relation_loss
 def pairwise_candidate_distance(anchor_output, candidate_output):
-    anchor = as_euclidean_embedding(anchor_output)
-    candidate = as_euclidean_embedding(candidate_output)
-    if candidate.dim() == 2:
-        candidate = candidate.unsqueeze(1)
-    return torch.norm(anchor.unsqueeze(1) - candidate, p=2, dim=-1)
-def build_triplet_candidates(pos_output, neg_output):
-    pos = as_euclidean_embedding(pos_output)
-    neg = as_euclidean_embedding(neg_output)
-    return torch.stack([pos, neg], dim=1)
+    if candidate_output.dim() == 2:
+        candidate_output = candidate_output.unsqueeze(1)
+    return torch.norm(anchor_output.unsqueeze(1) - candidate_output, p=2, dim=-1)
 def teacher_confidence_from_target_order(teacher_scores, margin=0.0, temperature=0.5):
     if teacher_scores.size(-1) < 2:
         confidence = torch.ones(

@@ -1,5 +1,4 @@
-from setting import SetParameter
-from model_network import GraphTrajSimEncoder, GraphTrajSTEncoder
+from model_network import GraphTrajSimEncoder
 import federated_data_utils
 import spatial_data_utils
 import torch
@@ -107,13 +106,8 @@ class FederatedTrainer:
         self.train_batch = config.gtraj["train_batch"]
         self.test_batch = config.gtraj["test_batch"]
         self.usePE = config.gtraj["usePE"]
-        self.useSI = config.gtraj["useSI"]
         self.useLSTM = config.gtraj["useLSTM"]
         self.useGRU = config.gtraj.get("useGRU", False)
-        self.baseline = str(
-            config.gtraj.get("baseline", getattr(config, "local_baseline", "spgmt"))
-        ).lower()
-        self.graph_encoder_type = config.gtraj.get("graph_encoder_type", None)
         self.cm_ftl_gcn_ablation = config.gtraj.get("cm_ftl_gcn_ablation", "full")
         self.use_improved_loss = config.gtraj.get("use_improved_loss", False)
         self.triplet_margin = config.gtraj.get("triplet_margin", 0.5)
@@ -137,9 +131,6 @@ class FederatedTrainer:
         )
         self.local_subset_seed = int(getattr(config, "local_subset_seed", 1933) or 1933)
         self.early_stop = config.early_stop
-        self.alpha1 = config.alpha1
-        self.alpha2 = config.alpha2
-        self.num_knn = config.num_knn
         self.config = config
         self.experiment_dir = experiment_dir if experiment_dir else config.distance_type
         self.save_folder = osp.join('saved_models', self.dataset,
@@ -172,13 +163,9 @@ class FederatedTrainer:
             concat=self.concat,
             device=device,
             usePE=self.usePE,
-            useSI=self.useSI,
             useLSTM=self.useLSTM,
             dataset=self.dataset,
-            alpha1=self.alpha1,
-            alpha2=self.alpha2,
             useGRU=self.useGRU,
-            graph_encoder_type=self.graph_encoder_type,
             use_time=self.use_time,
             date2vec_size=self.date2vec_size,
             metric_types=self.metric_types,
@@ -186,43 +173,21 @@ class FederatedTrainer:
             cm_ftl_gcn_ablation=self.cm_ftl_gcn_ablation,
         ).to(device)
     def _build_network_data(self, road_network, distance_to_anchor_node, device):
-        graph_encoder_type = str(self.graph_encoder_type or "").lower()
-        single_graph_encoders = {
-            "simple_gcn",
-            "continuity_gcn",
-            "simple_rnn",
-            "simple_transformer",
-            "simple_gts",
-            "simple_gat",
-        }
-        needs_single_graph = graph_encoder_type in single_graph_encoders
-        road_graph = road_network[0] if needs_single_graph and isinstance(road_network, list) else road_network
-        network_data = [road_graph, distance_to_anchor_node]
-        if graph_encoder_type == "continuity_gcn":
-            base_graph = road_graph[0] if isinstance(road_graph, list) else road_graph
-            mobility_graph = federated_data_utils.load_mobility_transition_graph(
-                self.client_id,
-                self.dataset,
-                metric_type=self.distance_type,
-                subset_ratio=self.local_data_ratio,
-                subset_seed=self.local_subset_seed,
-            ).to(device)
-            mobility_graph.x = base_graph.x
-            network_data.append(mobility_graph)
-            logging.info(
-                f"Client {self.client_id} - Mobility transition graph enabled "
-                f"for {self.baseline}"
-            )
-        return network_data
+        mobility_graph = federated_data_utils.load_mobility_transition_graph(
+            self.client_id,
+            self.dataset,
+            metric_type=self.distance_type,
+            subset_ratio=self.local_data_ratio,
+            subset_seed=self.local_subset_seed,
+        ).to(device)
+        mobility_graph.x = road_network.x
+        logging.info(f"Client {self.client_id} - Mobility transition graph enabled")
+        return [road_network, distance_to_anchor_node, mobility_graph]
     def Spa_train(self, load_global_model=None, fed_round=0, lambda_align=0.01,
               update_scale=1.0, distance_penalty_alpha=0.0,
               use_kd=False, kd_alpha=0.2, kd_temperature=2.0):
-        logging.info(f"Client {self.client_id} - SPGMT on {self.dataset} with {self.distance_type}")
-        logging.info(
-            f"Client {self.client_id} - baseline={self.baseline}, "
-            f"graph_encoder_type={self.graph_encoder_type or 'default'}, "
-            f"cm_ftl_gcn_ablation={self.cm_ftl_gcn_ablation}"
-        )
+        logging.info(f"Client {self.client_id} - CM-FTL on {self.dataset} with {self.distance_type}")
+        logging.info(f"Client {self.client_id} - cm_ftl_gcn_ablation={self.cm_ftl_gcn_ablation}")
         logging.info(f"Client {self.client_id} - positive num: {self.config.pos_num}")
         logging.info(f"Client {self.client_id} - GPU: {self.config.cuda}")
         logging.info(
@@ -313,11 +278,7 @@ class FederatedTrainer:
             logging.info(f"Client {self.client_id} - Using original SpaLossFun")
             lossfunction = SpaLossFun(self.train_batch, self.distance_type).to(self.device)
         distance_to_anchor_node = federated_data_utils.load_region_node(self.client_id, self.dataset).to(self.device)
-        if self.useSI:
-            road_network = spatial_data_utils.load_neighbor(self.dataset, self.num_knn)
-            road_network = [item.to(self.device) for item in road_network]
-        else:
-            road_network = spatial_data_utils.load_netowrk(self.dataset).to(self.device)
+        road_network = spatial_data_utils.load_netowrk(self.dataset).to(self.device)
         network_data = self._build_network_data(
             road_network, distance_to_anchor_node, self.device
         )
@@ -594,12 +555,8 @@ class FederatedTrainer:
         with open(self.json_path, 'w') as f:
             json.dump(results, f, indent=2)
     def Spa_eval(self, load_model=None, use_cpu=False):
-        logging.info(f"Client {self.client_id} - SPGMT on {self.dataset} with {self.distance_type}")
-        logging.info(
-            f"Client {self.client_id} - baseline={self.baseline}, "
-            f"graph_encoder_type={self.graph_encoder_type or 'default'}, "
-            f"cm_ftl_gcn_ablation={self.cm_ftl_gcn_ablation}"
-        )
+        logging.info(f"Client {self.client_id} - CM-FTL on {self.dataset} with {self.distance_type}")
+        logging.info(f"Client {self.client_id} - cm_ftl_gcn_ablation={self.cm_ftl_gcn_ablation}")
         logging.info(
             f"Client {self.client_id} - local_data_ratio={self.local_data_ratio}, "
             f"local_eval_data_ratio={self.local_eval_data_ratio}, "
@@ -625,12 +582,7 @@ class FederatedTrainer:
             )
             logging.info(f"Client {self.client_id} - Test size: {test_lenth}")
             distance_to_anchor_node = federated_data_utils.load_region_node(self.client_id, self.dataset).to(test_device)
-            if self.useSI:
-                road_network = spatial_data_utils.load_neighbor(self.dataset, self.num_knn)
-                for item in road_network:
-                    item = item.to(test_device)
-            else:
-                road_network = spatial_data_utils.load_netowrk(self.dataset).to(test_device)
+            road_network = spatial_data_utils.load_netowrk(self.dataset).to(test_device)
             network_data = self._build_network_data(
                 road_network, distance_to_anchor_node, test_device
             )
@@ -665,64 +617,3 @@ class FederatedTrainer:
                 logging.info(f"Client {self.client_id} - Results: HR10={acc[0]:.4f}, "
                            f"HR50={acc[1]:.4f}, R10@50={acc[2]:.4f}, "
                            f"R1@1={acc[3]:.4f}, R1@10={acc[4]:.4f}, R1@50={acc[5]:.4f}")
-def train_client(client_id, config):
-    logging.info(f"=" * 50)
-    logging.info(f"Starting training for Client {client_id}")
-    logging.info(f"=" * 50)
-    trainer = FederatedTrainer(config, client_id)
-    best_metrics, best_epoch, extra_metrics = trainer.Spa_train()
-    return best_metrics, best_epoch, extra_metrics
-def train_all_clients(num_clients=20, total_hr10=None):
-    config = SetParameter()
-    results = []
-    for client_id in range(num_clients):
-        try:
-            best_metrics, best_epoch, extra_metrics = train_client(client_id, config)
-            results.append({'client_id': client_id, 'metrics': best_metrics, 'epoch': best_epoch})
-        except Exception as e:
-            logging.error(f"Client {client_id} - Training failed: {e}")
-            results.append({'client_id': client_id, 'metrics': None, 'epoch': 0, 'error': str(e)})
-    logging.info(f"\n{'=' * 50}")
-    logging.info("Training Summary - All Clients")
-    logging.info(f"{'=' * 50}")
-    total_metrics = {'hr10': 0, 'hr50': 0, 'r10@50': 0, 'r1@1': 0, 'r1@10': 0, 'r1@50': 0}
-    valid_count = 0
-    for r in results:
-        if r.get('metrics') is not None:
-            m = r['metrics']
-            logging.info(f"Client {r['client_id']:2d}: HR10={m['hr10']:.4f}, HR50={m['hr50']:.4f}, "
-                          f"R10@50={m['r10@50']:.4f}, R1@1={m['r1@1']:.4f}, "
-                          f"R1@10={m['r1@10']:.4f}, R1@50={m['r1@50']:.4f}, Best Epoch={r['epoch']}")
-            total_metrics['hr10'] += m['hr10']
-            total_metrics['hr50'] += m['hr50']
-            total_metrics['r10@50'] += m['r10@50']
-            total_metrics['r1@1'] += m['r1@1']
-            total_metrics['r1@10'] += m['r1@10']
-            total_metrics['r1@50'] += m['r1@50']
-            valid_count += 1
-        else:
-            logging.info(f"Client {r['client_id']:2d}: FAILED - {r.get('error', 'Unknown error')}")
-    if valid_count > 0:
-        avg_metrics = {k: v / valid_count for k, v in total_metrics.items()}
-        logging.info(f"Average HR10: {avg_metrics['hr10']:.4f}")
-        logging.info(f"Average HR50: {avg_metrics['hr50']:.4f}")
-        logging.info(f"Average R10@50: {avg_metrics['r10@50']:.4f}")
-        logging.info(f"Average R1@1: {avg_metrics['r1@1']:.4f}")
-        logging.info(f"Average R1@10: {avg_metrics['r1@10']:.4f}")
-        logging.info(f"Average R1@50: {avg_metrics['r1@50']:.4f}")
-    avg_hr10 = total_hr10 / len([r for r in results if 'error' not in r])
-    logging.info(f"Average HR10: {avg_hr10:.4f}")
-    return results
-if __name__ == '__main__':
-    import argparse
-    parser = argparse.ArgumentParser(description='Federated Learning Trainer')
-    parser.add_argument('--client_id', type=int, default=0, help='Client ID to train')
-    args = parser.parse_args()
-    config = SetParameter()
-    logging.basicConfig(
-        level=logging.INFO,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-    )
-    trainer = FederatedTrainer(config, args.client_id)
-    best_metrics, best_epoch, extra_metrics = trainer.Spa_train()
-    logging.info(f"Extra metrics: {extra_metrics}")

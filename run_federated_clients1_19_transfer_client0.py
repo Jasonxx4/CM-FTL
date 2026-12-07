@@ -2,16 +2,6 @@ import datetime
 import subprocess
 import sys
 DATASET = "porto"
-LOCAL_METHOD = "f_tsl"
-LOCAL_METHOD_TO_ENCODER = {
-    "spgmt": "knn_gnn",
-    "st2vec": "simple_gcn",
-    "gts": "simple_gts",
-    "t3s": "simple_transformer",
-    "cm-ftl": "continuity_gcn",
-    "crosssim": "simple_gat",
-    "f_tsl": "simple_rnn",
-}
 MULTI_METRIC = True
 FEDERATED_METRICS = "TP, LCRS, discret_frechet"
 TARGET_METRIC = "DITA"
@@ -33,17 +23,11 @@ TARGET_EVAL_DATA_RATIO = 1.0
 TARGET_SUBSET_SEED = 1933
 TEST_FEDERATED_TEACHER = False
 def main():
-    if LOCAL_METHOD not in LOCAL_METHOD_TO_ENCODER:
-        raise ValueError(
-            f"Unsupported LOCAL_METHOD '{LOCAL_METHOD}'. "
-            f"Choose from: {list(LOCAL_METHOD_TO_ENCODER.keys())}"
-        )
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     primary_federated_metric = FEDERATED_METRICS.split(",")[0].strip()
     metric_tag = FEDERATED_METRICS.replace(",", "_").replace("-", "_")
-    method_tag = LOCAL_METHOD.replace("-", "_")
     exp_dir = (
-        f"{method_tag}_fed_{metric_tag}_clients{FEDERATED_CLIENT_IDS.replace('-', '_')}"
+        f"cm_ftl_fed_{metric_tag}_clients{FEDERATED_CLIENT_IDS.replace('-', '_')}"
         f"_to_client{TARGET_CLIENT_ID}_{TARGET_METRIC}_{timestamp}"
     )
     cmd = [
@@ -53,10 +37,6 @@ def main():
         "full",
         "--dataset",
         DATASET,
-        "--local-baseline",
-        LOCAL_METHOD,
-        "--graph-encoder-type",
-        LOCAL_METHOD_TO_ENCODER[LOCAL_METHOD],
         "--distance-type",
         primary_federated_metric,
         "--metric-adapters",

@@ -51,10 +51,8 @@ class TransferTrainer:
         self.train_batch = config.gtraj['train_batch']
         self.test_batch = config.gtraj['test_batch']
         self.usePE = config.gtraj['usePE']
-        self.useSI = config.gtraj['useSI']
         self.useLSTM = config.gtraj['useLSTM']
         self.useGRU = config.gtraj.get('useGRU', False)
-        self.graph_encoder_type = config.gtraj.get('graph_encoder_type', None)
         self.cm_ftl_gcn_ablation = config.gtraj.get('cm_ftl_gcn_ablation', 'full')
         self.teacher_cm_ftl_gcn_ablation = getattr(
             config, 'transfer_teacher_cm_ftl_gcn_ablation', 'full'
@@ -162,13 +160,9 @@ class TransferTrainer:
             concat=self.concat,
             device=self.device,
             usePE=self.usePE,
-            useSI=self.useSI,
             useLSTM=useLSTM,
             dataset=self.dataset,
-            alpha1=self.config.alpha1,
-            alpha2=self.config.alpha2,
             useGRU=useGRU,
-            graph_encoder_type=self.graph_encoder_type,
             use_time=self.use_time,
             date2vec_size=self.date2vec_size,
             metric_types=self.metric_types,
@@ -247,37 +241,19 @@ class TransferTrainer:
         self.teachers = teachers
         logging.info(f'Loaded teachers: {list(self.teachers.keys())}')
     def _build_network_data(self, road_network, distance_to_anchor_node):
-        graph_encoder_type = str(self.graph_encoder_type or "").lower()
-        single_graph_encoders = {
-            "simple_gcn",
-            "continuity_gcn",
-            "simple_rnn",
-            "simple_transformer",
-            "simple_gts",
-            "simple_gat",
-        }
-        road_graph = (
-            road_network[0]
-            if graph_encoder_type in single_graph_encoders and isinstance(road_network, list)
-            else road_network
+        mobility_graph = federated_data_utils.load_mobility_transition_graph(
+            self.target_client_id,
+            self.dataset,
+            metric_type=self.target_metric,
+            subset_ratio=self.target_data_ratio,
+            subset_seed=self.target_subset_seed,
+        ).to(self.device)
+        mobility_graph.x = road_network.x
+        logging.info(
+            f'Transfer client {self.target_client_id} - '
+            f'mobility transition graph enabled for {self.target_metric}'
         )
-        network_data = [road_graph, distance_to_anchor_node]
-        if graph_encoder_type == "continuity_gcn":
-            base_graph = road_graph[0] if isinstance(road_graph, list) else road_graph
-            mobility_graph = federated_data_utils.load_mobility_transition_graph(
-                self.target_client_id,
-                self.dataset,
-                metric_type=self.target_metric,
-                subset_ratio=self.target_data_ratio,
-                subset_seed=self.target_subset_seed,
-            ).to(self.device)
-            mobility_graph.x = base_graph.x
-            network_data.append(mobility_graph)
-            logging.info(
-                f'Transfer client {self.target_client_id} - '
-                f'mobility transition graph enabled for {self.target_metric}'
-            )
-        return network_data
+        return [road_network, distance_to_anchor_node, mobility_graph]
     def _forward_with_metric(self, net, network_data, data, coor, lengths, metric_type):
         return net(network_data, data, coor, seq_lengths=lengths, metric_type=metric_type)
     def _set_trainable_params(self, model, freeze_backbone=False):
@@ -358,9 +334,7 @@ class TransferTrainer:
             hard_loss_fn = ImprovedSpaLossFun(self.train_batch, self.target_metric).to(self.device)
         else:
             hard_loss_fn = SpaLossFun(self.train_batch, self.target_metric).to(self.device)
-        road_network = spatial_data_utils.load_neighbor(self.dataset, self.config.num_knn) if self.useSI else spatial_data_utils.load_netowrk(self.dataset).to(self.device)
-        if self.useSI:
-            road_network = [item.to(self.device) for item in road_network]
+        road_network = spatial_data_utils.load_netowrk(self.dataset).to(self.device)
         distance_to_anchor_node = federated_data_utils.load_region_node(
             self.target_client_id, self.dataset
         ).to(self.device)

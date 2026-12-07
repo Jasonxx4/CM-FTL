@@ -94,11 +94,6 @@ def apply_common_config(config, args):
         config.device = torch.device(
             "cuda:" + str(config.cuda) if torch.cuda.is_available() else "cpu"
         )
-    if args.local_baseline:
-        config.local_baseline = args.local_baseline
-        config.gtraj["baseline"] = args.local_baseline
-    if args.graph_encoder_type:
-        config.gtraj["graph_encoder_type"] = args.graph_encoder_type
     source_metrics = split_csv(args.source_metrics)
     metric_types = split_csv(args.metric_types) or source_metrics
     if args.multi_metric and not metric_types:
@@ -248,21 +243,6 @@ def build_parser():
     parser.add_argument("--client_id", type=int, default=0, help="Client ID for local training")
     parser.add_argument("--num_clients", type=int, default=20)
     parser.add_argument("--cuda", type=str, default=None)
-    parser.add_argument(
-        "--local-baseline",
-        type=str,
-        default=None,
-        help="Human-readable local method name, e.g. spgmt, st2vec, gts, t3s, cm-ftl.",
-    )
-    parser.add_argument(
-        "--graph-encoder-type",
-        type=str,
-        default=None,
-        help=(
-            "Spatial encoder used by GraphTrajSimEncoder: knn_gnn, simple_gcn, "
-            "continuity_gcn, simple_rnn, simple_transformer, simple_gts, simple_gat."
-        ),
-    )
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--clients", type=int, default=None)
     parser.add_argument(

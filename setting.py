@@ -46,9 +46,6 @@ class SetParameter:
             'porto': 128466,
             'tdrive': 74671
         }
-        self.alpha1 = 0.75
-        self.alpha2 = 0.25
-        self.num_knn = 5
         self.save_folder = None
         self.feature_size = 64
         self.embedding_size = 64
@@ -64,7 +61,6 @@ class SetParameter:
             'train_batch': 20,
             'test_batch': 128,
             'usePE': True,
-            'useSI': False,
             'useLSTM': True,
             'useGRU': False,
             'use_improved_loss': True,

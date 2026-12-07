@@ -533,7 +533,6 @@ def federated_test(aggregator, round_num, client_ids=None, use_cpu=True, test_mo
     else:
         logging.info(f"Using each client's local best model from round {round_num}")
     import torch
-    from model_network import GraphTrajSimEncoder
     import spatial_data_utils
     import test_method
     import federated_data_utils
@@ -557,26 +556,7 @@ def federated_test(aggregator, round_num, client_ids=None, use_cpu=True, test_mo
                     pass
             _, test_lenth = federated_data_utils.federated_vali_data_loader(
                 client_id, trainer.test_batch)
-            net = GraphTrajSimEncoder(
-                feature_size=trainer.feature_size,
-                embedding_size=trainer.embedding_size,
-                hidden_size=trainer.hidden_size,
-                num_layers=trainer.num_layers,
-                dropout_rate=trainer.dropout_rate,
-                concat=trainer.concat,
-                device=test_device,
-                usePE=trainer.usePE,
-                useSI=trainer.useSI,
-                useLSTM=trainer.useLSTM,
-                dataset=trainer.dataset,
-                alpha1=trainer.alpha1,
-                alpha2=trainer.alpha2,
-                useGRU=trainer.useGRU,
-                use_time=trainer.use_time,
-                date2vec_size=trainer.date2vec_size,
-                metric_types=trainer.metric_types,
-                use_metric_adapters=trainer.use_metric_adapters,
-            )
+            net = trainer._build_model(test_device)
             if test_mode == 'global':
                 missing, unexpected = net.load_state_dict(model_weights, strict=False)
                 if unexpected:
@@ -616,13 +596,10 @@ def federated_test(aggregator, round_num, client_ids=None, use_cpu=True, test_mo
             net.to(test_device)
             test_data_loader, _ = federated_data_utils.federated_vali_data_loader(
                 client_id, trainer.test_batch, metric_type=trainer.distance_type)
-            if trainer.useSI:
-                road_network_data = spatial_data_utils.load_neighbor(trainer.dataset, trainer.num_knn)
-                road_network = [item.to(test_device) for item in road_network_data]
-            else:
-                road_network = spatial_data_utils.load_netowrk(trainer.dataset).to(test_device)
+            road_network = spatial_data_utils.load_netowrk(trainer.dataset).to(test_device)
             distance_to_anchor_node = federated_data_utils.load_region_node(
                 client_id, trainer.dataset).to(test_device)
+            network_data = trainer._build_network_data(road_network, distance_to_anchor_node, test_device)
             net.eval()
             with torch.no_grad():
                 start_inference = time.time()
@@ -634,7 +611,7 @@ def federated_test(aggregator, round_num, client_ids=None, use_cpu=True, test_mo
                 for batch in test_data_loader:
                     (data, coor, label, data_length, idx) = batch
                     adapter_metric = trainer.distance_type if trainer.use_metric_adapters else None
-                    output = net([road_network, distance_to_anchor_node], data, coor,
+                    output = net(network_data, data, coor,
                                  seq_lengths=data_length, metric_type=adapter_metric)
                     a_embedding = output
                     test_embedding[idx] = a_embedding
